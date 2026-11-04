@@ -306,22 +306,28 @@ def cmd_sign(a):
         print(f"wrote {dest}", file=sys.stderr)
 
 
-def _verify_document(doc: str, audience: str | None, mode: str, reg: Registry):
+def _verify_documents(docs: list[tuple[str, str]], audience: str | None, mode: str, reg: Registry):
+    """One manifest over several documents; each span's origin names the document it came from."""
     now = dt.datetime.now(dt.timezone.utc)
-    blocks = extract(doc)
-    results = [(verify_block(b, now, audience, reg, NoopNonceStore(), None, mode), {"role": "file", "source": "cli"})
-               for b in blocks]
-    return build_manifest(results, None, None, audience, mode)
+    results = [(verify_block(b, now, audience, reg, NoopNonceStore(), None, mode), {"role": "file", "source": label})
+               for label, doc in docs for b in extract(doc)]
+    m = build_manifest(results, None, None, audience, mode)
+    m["note"] = render_classifier_note(m)
+    return m
+
+
+def _verify_document(doc: str, audience: str | None, mode: str, reg: Registry):
+    return _verify_documents([("cli", doc)], audience, mode, reg)
 
 
 def cmd_verify(a):
-    doc = Path(a.file).read_text() if a.file != "-" else sys.stdin.read()
+    docs = [(f, sys.stdin.read() if f == "-" else Path(f).read_text()) for f in a.file]
     reg = Registry()
     mode = "enforced" if a.enforced else "dev" if a.dev else default_mode(reg)
     if mode == "dev":
         keys_dev.dev_warning()
     audience, aud_source = resolve_audience(a.audience)
-    m = _verify_document(doc, audience, mode, reg)
+    m = _verify_documents(docs, audience, mode, reg)
     if a.json:
         print(to_json(m))
     else:
@@ -438,7 +444,7 @@ def main(argv=None):
     s.add_argument("--no-browser", action="store_true", help="print the page URL instead of opening a browser")
     s.add_argument("--browser", help="as for enroll")
     s.set_defaults(fn=cmd_sign)
-    v = sub.add_parser("verify", help="verify every block in a file"); v.add_argument("file")
+    v = sub.add_parser("verify", help="verify every block in one or more files"); v.add_argument("file", nargs="+")
     v.add_argument("--audience"); v.add_argument("--json", action="store_true")
     v.add_argument("--enforced", action="store_true", help="enforced mode (the default once a passkey is enrolled)")
     v.add_argument("--dev", action="store_true", help="dev mode (the default until a passkey is enrolled)")
