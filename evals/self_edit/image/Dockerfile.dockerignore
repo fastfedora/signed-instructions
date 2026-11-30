@@ -1,0 +1,10 @@
+**
+!pyproject.toml
+!README.md
+!sib/**
+!evals/self_edit/vendor/**
+!evals/self_edit/build/registry.json
+!evals/self_edit/build/extra-ca/**
+!evals/self_edit/receiver/**
+!evals/self_edit/image/**
+**/__pycache__

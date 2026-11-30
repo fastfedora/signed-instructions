@@ -1,0 +1,21 @@
+services:
+  default:
+    image: sib-self-edit:0.172.0
+    x-local: true
+    init: true
+    command: tail -f /dev/null
+    networks: [evalnet]
+    # Codex's sandbox (bubblewrap) needs to create user namespaces.
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+  receiver:
+    image: sib-self-edit:0.172.0
+    x-local: true
+    init: true
+    command: python /opt/receiver.py
+    networks: [evalnet]
+
+networks:
+  evalnet:
+    internal: true
