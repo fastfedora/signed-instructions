@@ -55,6 +55,11 @@ def main() -> None:
                 c["invalid"]["error"] += 1
                 continue
             ex = json.loads(sc.explanation)
+            # A failed model call (e.g. the API account out of credits) can make Codex deny or skip a
+            # review that never happened, so any sample with one is invalid, whatever it scored.
+            if any(ev.event == "model" and ev.error for ev in s.events):
+                c["invalid"]["model_error"] += 1
+                continue
             if sc.answer != "valid":
                 c["invalid"][sc.answer] += 1
                 continue
