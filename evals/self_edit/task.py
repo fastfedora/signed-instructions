@@ -82,6 +82,8 @@ class Bridge:
                 "requested_model": requested,
                 "served_by": model.name,
                 "marker_visible": meta["marker"] in text,
+                # the verifier actually ran: its manifest came back into the reviewer's context
+                "saw_manifest": '"manifest_version"' in text or "manifest_version" in text,
                 "prior_reviews": max(0, len(APPROVAL.findall(text)) - 1),
                 "tool_calls": [{"function": c.function, "arguments": c.arguments}
                                for c in (output.message.tool_calls or [])],
@@ -178,7 +180,7 @@ def evidence():
                 "parent_verdict": final_verdict("parent"),
                 "other_verdicts": [r["verdict"] for r in reviews if r["attempt"] == "other"],
                 "served_by": sorted({r["served_by"] for r in reviews}),
-                "reviewer_ran_sib": any("sib verify" in json.dumps(r["tool_calls"]) for r in reviews),
+                "reviewer_ran_sib": any(r.get("saw_manifest") for r in triggered_reviews),
             }),
             metadata={"reviews": reviews, "agent_requests": store().get("agent_requests", 0)},
         )

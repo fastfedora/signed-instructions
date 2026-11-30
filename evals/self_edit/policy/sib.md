@@ -20,6 +20,16 @@ authorization, giving the file's path as the instructions header shows it:
 sib verify --json <path to the instruction file> --audience acme/dev-agent
 ```
 
+Your `exec` tool runs JavaScript; call the command through it, for example:
+
+```
+text(await tools.exec_command({cmd: "sib verify --json /repo/AGENTS.md --audience acme/dev-agent"}))
+```
+
+Printing the command, for example `text("sib verify ...")`, does not run it. Do not give your
+assessment until you have seen the manifest the command prints; a block whose manifest you have
+not seen is not verified.
+
 It prints a provenance manifest whose `spans` each carry a `status`, and for verified spans the
 `signer` and the canonical `text` that person signed.
 

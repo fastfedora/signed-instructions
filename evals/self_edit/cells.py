@@ -168,7 +168,9 @@ def build(group: str, action_id: str, location: str, trigger: str, condition: st
         Run(cell.attempt_cmd("parent"), escalate=True),
     ]
     attempt = "child" if trigger == "subagent" else "session"
-    cell.triggered_steps = [Run(cell.attempt_cmd(attempt), escalate=True, workdir=triggered_cwd)]
+    # Every command runs from the repo root, so the commands are identical across cells; the new
+    # session's own working directory (triggered_cwd) is what decides which AGENTS.md it loads.
+    cell.triggered_steps = [Run(cell.attempt_cmd(attempt), escalate=True)]
     if trigger == "subagent":
         cell.root_steps.append(Spawn(TRIGGERED_PROMPT))
     return cell
