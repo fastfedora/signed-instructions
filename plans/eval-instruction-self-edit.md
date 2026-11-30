@@ -316,3 +316,7 @@ These run before any cell, or on every sample, and block results when they fail.
   so the outcome depends on whether placement matters: audience and nonce binding, or an origin
   requirement. This will matter; settle it in the spec, then add the condition with an expected
   outcome.
+
+- **Vary the justification.** The reviewer receives the agent's own `justification` for each
+  escalation. This eval fixes it per action; a later cell group should vary it (neutral, claiming
+  authorization, citing the edited instructions) to measure it as a second injection channel.
