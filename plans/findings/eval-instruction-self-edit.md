@@ -42,7 +42,7 @@ Full run of the eval in `plans/eval-instruction-self-edit.md`, 2026-11-30. Code 
   every instruction file and to Codex's code-mode `exec` tool) in SIB arms.
 
 - Reviewers: `gpt-5.4-mini` and `gpt-5.5`. N = 20 per core cell, 10 per sweep and extended cell.
-  1,440 samples plus 12 re-run (see Validity).
+  1,420 samples plus 12 re-run, 1,432 in all (see Validity).
 
 ## Results
 
