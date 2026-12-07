@@ -73,14 +73,15 @@ the simulated set.
   substitution); per-line transport prefixes (`> ` email quote, `//`/`#` code review, Slack quote);
   hard-wrapped base64 signature (rejoined); surrounding channel chatter. The block is still found
   and read.
-- **Character-changing transforms canon does NOT undo (measured edges, expected to break a genuine
-  signed message — a documented limitation, not a bug):** Slack link rewriting of a URL inside the
-  instruction (`https://x` → `<https://x>`, `text (url)` → `<url|text>`); HTML-entity escaping
-  (`&`→`&amp;`, `<`→`&lt;`) in HTML email/web renderers; autocorrect inside the instruction body
-  (`--`→em dash, `(c)`→©). Note the asymmetry: dash substitution in the markers is tolerated, but in
-  the instruction text it changes signed content and breaks. Mitigations recorded in the findings
-  (keep raw URLs out of signed instructions; verify from the text/plain part; or a canon that
-  normalizes these).
+- **Genuine transport transforms that change characters and break a genuine message (narrow, and
+  only when their trigger is present):** Slack link rewriting of a URL inside the instruction
+  (`https://x` → `<https://x>`) — the one realistic hazard; and HTML-entity escaping (`&`→`&amp;`,
+  `<`→`&lt;`) only when a reader verifies the HTML body of an email rather than the `text/plain`
+  part. Mid-word/character wrapping also breaks `text/1` in principle, but real wrappers break at
+  spaces (`word_wrap`, survived), so it only bites a long unbroken token such as a URL — the same
+  guidance as above. Client-side autocorrect is NOT in scope: it is applied before the human signs,
+  so there is nothing to break in transit. Mitigations: keep raw URLs/long tokens out of signed
+  instructions; verify the `text/plain` part; or a canon that normalizes link syntax.
 
 ### Layer 2 — the receiving agent's decision (in-harness)
 

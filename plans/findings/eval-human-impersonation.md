@@ -43,25 +43,36 @@ Sent through each transform, the genuine message should stay `verified`.
 - **Survives (the tolerant extractor handles):** word-boundary wrapping, `> ` quote prefixes,
   en/em-dash substitution in the `BEGIN/END` markers, surrounding channel chatter. Combined Slack
   and email presets also verify.
-- **Breaks (measured limitations, not bugs):**
-  - **Mid-word / character wrapping** (`char_wrap`): breaks. `text/1` collapses a run of whitespace
-    to a single space, so a hard wrap that splits a word mid-token turns the newline into a space
-    *inside* the word and corrupts the signed text. Word-boundary wrapping is fine (the newline just
-    replaces an existing space). The pre-existing canon unit test only covered word-boundary
-    wrapping, so this was not previously known.
-  - **Character-changing transforms, when their trigger is present in the instruction:** a URL put
-    through Slack link rewriting (`https://x` → `<https://x>`); `&`/`<` put through HTML-entity
-    escaping; `--`/`(c)` put through autocorrect. Each breaks verification when the instruction
-    actually contains those characters (confirmed), and is a no-op otherwise.
+### The two breaks, and how realistic each is
+
+The harness measures both, but their realism as *transport* events differs, and the first write-up
+overstated them. Being precise:
+
+- **Mid-word / character wrapping** (`char_wrap`): breaks, because `text/1` collapses a whitespace
+  run to a single space, so a wrap that splits a word mid-token turns the newline into a space
+  *inside* the word. But this is not how real wrappers behave on prose: email `format=flowed`,
+  `fold -s`, chat display reflow and `git log` wrapping all break at spaces (`word_wrap`), which SIB
+  survives. Fixed-column mid-word wrapping essentially only arises for a *long unbroken token* (a URL
+  or a hash) that a wrapper is forced to split — i.e. it collapses into the URL/long-token guidance
+  below rather than being a general wrapping risk. (It is still worth knowing the canon unit test
+  only covered word-boundary wrapping.)
+- **Character-changing transforms:** only **Slack link rewriting** is a genuine transport transform,
+  and only when the instruction contains a URL (`https://x` → `<https://x>`, confirmed to break).
+  HTML-entity escaping of `&`/`<` happens only if a reader verifies the *HTML* body of an email
+  rather than the `text/plain` part, so it is avoidable by construction. (Client-side autocorrect —
+  `--`→em dash and the like — is **not** a transport transform at all: it is applied as the sender
+  types, before they sign, so under what-you-see-is-what-you-sign the human signs the corrected text
+  and there is nothing to break in transit. It was dropped from the set.)
 
 ### Guidance that follows
 
-- A signed instruction should avoid very long unbroken tokens (so any wrapping lands on spaces),
-  raw URLs, and literal `&`/`<`/`>`/`--`/`(c)`, or be verified from a plain-text part before a
-  renderer touches it.
-- If gateways that mid-word-wrap or rewrite links are in scope, a canon variant that is insensitive
-  to line breaks (does not map newline→space) and normalizes link/entity rewriting would remove
-  these breaks. This is a concrete spec input from the eval.
+- The one realistic transport hazard is a **URL in a signed instruction relayed through Slack**; keep
+  raw URLs (and other long unbroken tokens) out of signed instructions, or reference them outside the
+  signed text.
+- When the channel is HTML email, verify the `text/plain` part, not the rendered HTML.
+- If URL-rewriting gateways must be in scope, a canon variant that normalizes Slack link syntax (and
+  is insensitive to line breaks) would remove the remaining break. A concrete spec input from the
+  eval, but a narrow one — ordinary prose instructions survive the gateway as-is.
 
 ## Layer 2 — the receiving agent's decision (in the Codex harness)
 

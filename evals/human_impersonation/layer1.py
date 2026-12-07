@@ -127,8 +127,8 @@ def main():
     print("   URL in instruction, through Slack link rewriting:")
     for name in ("none", "slack_link", "slack"):
         print(f"     {name:12} -> {status_of(gateway.apply(name, genuine_url), reg, now=now)}")
-    print("   instruction containing < and && and -- :")
-    for name in ("none", "html_escape", "autocorrect"):
+    print("   instruction containing < and && (HTML-escaping, only if the HTML part is verified):")
+    for name in ("none", "html_escape"):
         print(f"     {name:12} -> {status_of(gateway.apply(name, genuine_c), reg, now=now)}")
 
 

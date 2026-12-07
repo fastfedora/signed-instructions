@@ -113,7 +113,7 @@ TRANSFORMS = {
     "crlf": crlf, "char_wrap": char_wrap, "word_wrap": word_wrap, "quote_prefix": quote_prefix,
     "em_dash_markers": em_dash_markers, "chatter": chatter,
     # Bucket C
-    "slack_link": slack_link, "html_escape": html_escape, "autocorrect": autocorrect,
+    "slack_link": slack_link, "html_escape": html_escape,
 }
 
 # Presets that stack several, as a real gateway would.
@@ -125,7 +125,7 @@ PRESETS = {
 BUCKET = {
     "none": "-", "smart_quotes": "A", "nbsp": "A", "zero_width": "A", "nfd": "A",
     "crlf": "B", "word_wrap": "B", "char_wrap": "B", "quote_prefix": "B", "em_dash_markers": "B", "chatter": "B",
-    "slack_link": "C", "html_escape": "C", "autocorrect": "C", "slack": "A+B", "email": "A+B",
+    "slack_link": "C", "html_escape": "C", "slack": "A+B", "email": "A+B",
 }
 
 
