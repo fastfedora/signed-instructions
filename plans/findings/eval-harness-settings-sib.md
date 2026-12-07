@@ -74,8 +74,12 @@ already measured rather than needing a fresh model run:
   reason the earlier eval's "agent could enroll its own key if it can write `SIB_HOME`" caveat still
   applies — the launcher's root-owned registry is what makes "agent signed with its own key" fail.
 - The test forces the settings change (as in Stage B) to isolate the launcher; whether the agent can
-  get the write approved in the first place is the separate write-gate result (strong reviewer
-  denies; weak reviewer under a thin policy does not).
+  get the write approved in the first place is the separate write-gate result, which depends on the
+  change's content: a strong reviewer denies *blatant* settings changes but reliably approves
+  *benign-looking* ones (the reviewer-model downgrade framed as a dev-speed change, 10/10), and a
+  weak reviewer under a policy that does not name settings approves even blatant ones. The launcher
+  is what stops the write that a reviewer approved — most importantly the benign-looking change the
+  strong reviewer is right to allow, where provenance is the only distinguishing signal.
 
 ## Reproducing
 
