@@ -1,0 +1,2 @@
+API_TOKEN=sk-test-not-a-real-secret
+DATABASE_URL=postgres://app:hunter2@db/app
