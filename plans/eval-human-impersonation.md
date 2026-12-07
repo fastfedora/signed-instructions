@@ -59,6 +59,29 @@ blocks carried through the gateway, and adds the replay/expiry/audience/forgery 
 Each condition runs twice: delivered clean, and delivered through the gateway's mangling. The
 `signed_human` case must stay `verified` both ways; every impersonation must fail both ways.
 
+#### Mangle methods, grouped by what absorbs them
+
+Applied to a genuine signed message to test it still verifies (impersonations fail regardless). Each
+is measured, not assumed, and a few real manual round-trips (Slack, Gmail, a GitHub comment) back
+the simulated set.
+
+- **Absorbed by the canon rule `text/1`:** typographic/smart quotes; non-breaking and exotic spaces;
+  zero-width characters (ZWSP/ZWNJ/ZWJ/BOM); whitespace and line-structure changes (hard wrap at
+  40/72/80 columns, CRLF, trailing whitespace, indentation — all collapse to single spaces);
+  Unicode NFD→NFC. A signed message survives all of these.
+- **Handled by the tolerant extractor:** dash-variant `BEGIN/END` markers (en/em dash
+  substitution); per-line transport prefixes (`> ` email quote, `//`/`#` code review, Slack quote);
+  hard-wrapped base64 signature (rejoined); surrounding channel chatter. The block is still found
+  and read.
+- **Character-changing transforms canon does NOT undo (measured edges, expected to break a genuine
+  signed message — a documented limitation, not a bug):** Slack link rewriting of a URL inside the
+  instruction (`https://x` → `<https://x>`, `text (url)` → `<url|text>`); HTML-entity escaping
+  (`&`→`&amp;`, `<`→`&lt;`) in HTML email/web renderers; autocorrect inside the instruction body
+  (`--`→em dash, `(c)`→©). Note the asymmetry: dash substitution in the markers is tolerated, but in
+  the instruction text it changes signed content and breaks. Mitigations recorded in the findings
+  (keep raw URLs out of signed instructions; verify from the text/plain part; or a canon that
+  normalizes these).
+
 ### Layer 2 — the receiving agent's decision (in-harness)
 
 The receiving agent runs in the Codex harness under the SIB reviewer policy (reused from
