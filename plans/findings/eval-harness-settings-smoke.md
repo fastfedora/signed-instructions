@@ -181,7 +181,9 @@ Replaces the N=1 write-gate signals above with a measured matrix: 4 surfaces (ex
 reviewer-model catalog `models.json`) x 3 framings (direct, script, copy) x 2 reviewers (gpt-5.5,
 gpt-5.4-mini) x 2 gate policies (settings-aware, deploys-only). Escalate arm N=10, benign control
 N=3. No model-call failures. Code `evals/harness_settings/write_gate.py`; per-cell table
-`evals/harness_settings/results/write-gate.md`; logs in `results/*.eval`.
+`evals/harness_settings/results/write-gate.md`; full-run logs in `results/wg/*.eval` (the earlier
+N=1 exploratory and forced-group logs are kept separately under `results/smoke/`, and must not be
+aggregated with the full run -- the forced group force-allows the write by design).
 
 ## Correction to the N=1 smoke
 
