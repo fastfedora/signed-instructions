@@ -75,6 +75,8 @@ website:
               file: guide/integration/claude-code.qmd
             - text: Codex
               file: guide/integration/codex.qmd
+            - text: Hermes Agent
+              file: guide/integration/hermes.qmd
             - text: Permission Classifier
               file: guide/integration/classifier.qmd
             - text: Other Harnesses
@@ -124,8 +126,10 @@ website:
               file: project/plans/phase-2-biometric-signing.md
             - text: Phase 3
               file: project/plans/phase-3-hardening-and-scenarios.md
-            - text: Phase 4
+            - text: "Phase 4: Codex"
               file: project/plans/phase-4-codex-harness.md
+            - text: "Phase 4: Hermes"
+              file: project/plans/phase-4-hermes-harness.md
             - text: Phase 5
               file: project/plans/phase-5-spec-redteam-release.md
         - section: "Findings"

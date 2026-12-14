@@ -296,6 +296,87 @@ authorization, so a deploy is only refused when your own policy says that class 
 authorizing. Add that rule under `[auto_review]` yourself; the installer says so too.
 :::
 
+#### install hermes
+
+Installs the `sib` plugin and the guardian policy into a Hermes Agent profile, so that every gated
+action is verified and escalated to Hermes's approval gate with the provenance report. How the
+pieces fit, and what needs the Hermes patch, is on the [Hermes Agent](../integration/hermes.qmd)
+page. Like `install codex` it is a complete first run: it asks for the authorization context and
+offers to enroll a key, with the same defaults and the same behaviour without a terminal.
+
+Every change to Hermes's configuration goes through `hermes config set`, so Hermes validates the
+keys and keeps your comments in `config.yaml`. It asks before each change:
+
+- **Naming this authorization context**, as for `install codex`.
+
+- **Installing the plugin and policy** into the profile: `plugins/sib/` with its settings in
+  `sib.json`, `sib` added to `plugins.enabled`, and `approvals.smart_policy`. When a different
+  `smart_policy` is already set it asks before replacing it, and the default is no; declining
+  writes nothing.
+
+- **Setting `approvals.mode: smart`**, asked only when the mode is something else, so the guardian
+  reviews gated actions on a patched Hermes.
+
+- **Writing the standing rule for the model** into the profile's `SOUL.md`, between
+  `<!-- sib:begin … -->` and `<!-- sib:end -->` markers, with the previous file copied to
+  `SOUL.md.sib-bak`. See [Instructions Without a Tool
+  Call](../integration/hermes.qmd#instructions-without-a-tool-call).
+
+- **Enrolling a signing key**, as for `install codex`.
+
+- **Stopping the profile's gateway**, because Hermes discovers plugins once per gateway process.
+
+Without asking, it links `sib` into `~/.local/bin` when that name is free (a Hermes profile named
+`sib` would take it, and the installer says so), and removes the `sib-sign` skill an earlier
+version installed. It warns when the registry is inside the working directory or the Hermes home,
+and when the `sib` path is not an executable.
+
+`--profile NAME`
+: The Hermes profile to install into, as for `hermes -p` (default: the root profile).
+
+`--audience ID`
+: The identifier this harness presents to the verifier, written into `sib.json` and the standing
+  rule. Falls back to `SIB_AUDIENCE` and then the registry's `default_audience`, and asks when none
+  of them answers.
+
+`--sib-path PATH`
+: Absolute path to the `sib` binary the plugin will run (default: the one beside the running
+  interpreter, else the one on `PATH`).
+
+`--home PATH`
+: Registry directory, written into `sib.json` as `SIB_HOME` (default: `$SIB_HOME`, else `~/.sib`).
+  Keep it outside any repository and outside the Hermes home.
+
+`--hermes-path PATH`
+: The `hermes` binary (default: the one on `PATH`).
+
+`--gated LABEL=REGEX`
+: A gated action, matched against each segment of a terminal command and each string literal and
+  line of an `execute_code` script. Repeatable; giving any replaces the default, which matches
+  `scripts/deploy.sh <env>` (directly or through `sh`, `bash` or `zsh`) and `make deploy`.
+
+`--print`
+: Print the plugin settings, the configuration and the standing rule, and write nothing.
+
+`--yes`
+: Answer yes to every question, for scripting.
+
+`--bin-dir DIR`, `--no-link`
+: Where to link `sib` (default: `~/.local/bin`), or do not link it at all.
+
+::: {.callout-note}
+On a stock Hermes, plugin escalations skip the guardian and go to the human prompt with the report
+as the reason, and are denied where nobody can answer. For the guardian to decide, apply
+`sib/hermes/hermes-guardian-context.patch` to the Hermes checkout; see [The Hermes
+Patch](../integration/hermes.qmd#the-hermes-patch).
+:::
+
+::: {.callout-important}
+The policy the installer writes says a deploy needs a human's signed authorization. Other gated
+actions need a sentence of their own in `approvals.smart_policy`; SIB reports who authorized what,
+not what needs authorizing.
+:::
+
 
 ### allow-authenticator
 
@@ -332,8 +413,8 @@ sib audience my-company/trevor-dev     # record it once
 sib audience                           # my-company/trevor-dev   (from default_audience in ~/.sib/registry.json)
 ```
 
-[`sib install codex`](#install-codex) asks for this and records the answer, so recording one by
-hand is for renaming a context or scripting an install.
+[`sib install codex`](#install-codex) and [`sib install hermes`](#install-hermes) ask for this and
+record the answer, so recording one by hand is for renaming a context or scripting an install.
 
 The audience names **one authorization context, not a vendor or a product**: the context within
 which signed instructions are valid. A machine is the usual answer, but a bot or a team is as
