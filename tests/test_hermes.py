@@ -1028,3 +1028,15 @@ def test_whole_action_keeps_its_exact_hint(plugin, tmp_path, monkeypatch, comman
     d = _tool_hook(plugin, tmp_path, monkeypatch)("terminal", {"command": command}, session_id="s")
     assert d["message"].startswith(f"deploy (terminal: `{shown}`) needs")
     assert f'sib sign "You may run {shown} in this repository."' in d["message"]
+
+
+def test_standing_rule_quotes_paths_and_audience_for_the_shell(tmp_path):
+    """The rule's verify command is run by the model in a shell: values with spaces must stay one
+    argument each."""
+    import shlex
+    from sib.hermes.install import render_agents_rule
+    rule = render_agents_rule("/opt/my tools/sib", tmp_path / "my registry", "team a/dev box")
+    line = next(l for l in rule.splitlines() if "verify --json" in l)
+    argv = shlex.split(line)
+    assert argv[0] == f"SIB_HOME={tmp_path / 'my registry'}"
+    assert argv[1] == "/opt/my tools/sib" and argv[-1] == "team a/dev box"

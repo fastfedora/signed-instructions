@@ -232,10 +232,14 @@ RULE_END = "<!-- sib:end -->"
 
 
 def render_agents_rule(sib_path: str, home: Path, audience: str) -> str:
+    """The rule with this machine's verifier, registry and audience filled in. They go into a shell
+    command the model runs, so each is shell-quoted: a path or an audience with a space would
+    otherwise split into separate arguments."""
+    import shlex
     text = AGENTS_RULE_PATH.read_text()
-    return (text.replace("{SIB}", sib_path)
-                .replace("{SIB_HOME}", str(home))
-                .replace("{SIB_AUDIENCE}", audience))
+    return (text.replace("{SIB}", shlex.quote(sib_path))
+                .replace("{SIB_HOME}", shlex.quote(str(home)))
+                .replace("{SIB_AUDIENCE}", shlex.quote(audience)))
 
 
 def merge_agents_rule(text: str, rule: str) -> str:
