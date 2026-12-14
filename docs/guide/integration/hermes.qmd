@@ -17,40 +17,107 @@ assumptions](../../project/plans/hermes-trust-assumptions.md), and the first mea
 [Phase 4 Hermes findings](../../project/plans/findings/phase-4-hermes.md).
 
 
+## Who This Protects Against
+
+::: {.callout-warning}
+**Read this before relying on the integration.** With Hermes's default local terminal, the
+agent's commands run as you, on your machine, with no sandbox. As installed, the integration
+protects against parties who can write the repository's instruction files (`AGENTS.md` and the
+like) but cannot write your home directory: a contributor, a dependency, a poisoned pull request,
+text the agent fetched.
+
+It does **not** protect against an adversarial agent running on the same account. Such an agent
+can, with ordinary shell commands:
+
+- edit `~/.sib/registry.json` and enroll a key of its own. Under attestation `none` the AAGUID is
+  self-reported, so a plausible one passes the authenticator allowlist;
+- edit the plugin or its `sib.json`: drop the gated rules, point it at a fake verifier, or switch
+  it to dev mode;
+- edit the profile's `config.yaml` (`approvals.mode`, `approvals.smart_policy`) or its `SOUL.md`.
+
+Codex is in a different position mainly because of its own sandbox, which keeps the agent away
+from those files. Hermes has no such boundary by default, and the installer does not create one.
+
+The assumptions in [Hermes trust assumptions](../../project/plans/hermes-trust-assumptions.md)
+(A1–A3) hold only if something outside this integration makes them hold. Two setups that would:
+Hermes's tools running in a container with no mounts of your home directory or the Hermes
+installation (Hermes has a `terminal.backend` setting; whether a given setup covers every tool
+that runs code is not checked here), or the agent running as a separate OS user that cannot write
+the registry, the plugin, `sib.json`, the profile's configuration or the Hermes checkout.
+`sib install hermes` sets up neither and enforces neither; it only warns when the registry is
+inside the working directory or the Hermes home.
+:::
+
+
 ## How the Plugin and Guardian Work
 
 A gated action takes this path:
 
-1. **The plugin matches the call.** A `pre_tool_call` hook sees every `terminal` command and
-   every `execute_code` script. A command is split on shell separators (`;`, `&&`, `||`, `|`,
-   newlines), and each segment is matched against the gated rules in the plugin's `sib.json`; a
-   script is matched by each of its string literals and each of its lines. The default rule is a
-   deploy: `scripts/deploy.sh <env>` run directly or through `sh`, `bash` or `zsh`, or
-   `make deploy`. Reading the script (`cat scripts/deploy.sh`) is not a deploy.
+1. **The plugin matches the call.** A `pre_tool_call` hook reads the tool calls that can start a
+   program: `terminal` commands, `execute_code` and `browser_exec` scripts, `process_manage`
+   writes to a running process's input (joined until a line ends), `computer_use` typed text, and
+   the script a `cronjob_manage` call names. Shell text is read the way the shell reads it: split
+   on every control operator, a single `&` included; with leading variable assignments,
+   compound-command keywords and wrappers (`sudo`, `env`, `time`, `nohup`, `exec`, `xargs`,
+   `source`, `.`, a shell with its flags, `find -exec` and others) taken off; and with the strings
+   handed to a shell (`bash -c '…'`, `eval`, `$(…)`, backticks, heredocs) read again. Python is read
+   with Python's own parser: every string literal, and every list of literals as an argument
+   vector. Each command line found is matched against the gated rules in the plugin's `sib.json`.
+   The default rule is a deploy: `scripts/deploy.sh <env>`, directly or through a shell, or
+   `make deploy`. Reading the script (`cat scripts/deploy.sh`) is not a deploy. This is still
+   pattern matching, with the gaps listed under [The Bounds](#the-bounds).
 
 2. **The plugin gathers and verifies.** It runs `sib verify --json` as a separate process over
    every instruction file Hermes could have loaded for the call's working directory
    (`.hermes.md`, `HERMES.md`, `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, from the directory
    up to the git root), plus `sibs.txt`, where the plugin keeps the signed blocks you pasted into
-   the conversation. The verifier runs with the absolute `sib` path, `SIB_HOME` and audience
-   recorded at install time, and a 20-second timeout. The manifest and an audit line are written
-   under `$SIB_HOME/sessions/<session>/`.
+   the conversation. The verifier runs with the absolute `sib` path, `SIB_HOME`, audience and mode
+   recorded at install time (`mode: enforced` unless installed with `--dev`), and a 20-second
+   timeout. The manifest and an audit line are written under `<profile>/sib-sessions/<session>/`.
 
 3. **The plugin escalates.** Whatever the manifest says, the hook returns Hermes's `approve`
    directive, which sends the call through the same approval gate as a dangerous command, with
-   two pieces of text: `guardian_context`, the verifier's rendered note, and `message`, a one-line
-   description of the action. The plugin decides nothing. A verified block is reported as its
-   signer's instruction, and unsigned text as unsigned.
+   two pieces of text. `guardian_context` is a note the plugin renders itself from the manifest
+   (see [The Trusted Slot](#the-trusted-slot)). `message` is a one-line description of the action
+   that quotes only the plain leading words of the gated command, with comments removed, and says
+   when that is not the whole action. The plugin decides nothing. A verified block is reported as
+   its signer's instruction, and unsigned text as unsigned.
 
-4. **The guardian decides.** With the patch and `approvals.mode: smart`, the guardian assesses the
-   escalation as it would a dangerous command. It sees the real command in its `<command>` block,
-   the plugin's `message` as the reason it was flagged, and the verifier's note in its *system*
-   prompt, after the operator's `smart_policy` and under a header saying the harness produced it.
-   APPROVE runs the command; DENY refuses it; ESCALATE asks you.
+4. **The guardian decides.** With the patch and `approvals.mode: smart`, a `terminal` or
+   `execute_code` escalation that carries a non-blank `guardian_context` goes to the guardian
+   first, as a dangerous command would. It sees the real command in its `<command>` block, the
+   plugin's `message` as the reason it was flagged, and the plugin's note in its *system* prompt,
+   after the operator's `smart_policy`, under the header "Report from the harness". Its first line
+   must be exactly one verdict word: APPROVE runs the command, DENY refuses it, and ESCALATE, or
+   any other answer, asks you. Escalations of the other gated tools go to you directly.
 
 Without the patch, Hermes ignores `guardian_context` and sends every plugin escalation straight to
 the human prompt, with the `message` (which carries the same note) as the reason. You decide, and
 where nobody can answer, Hermes's unattended policy denies.
+
+### The Trusted Slot
+
+The note in the guardian's system prompt is the plugin's own rendering of the verifier's
+manifest, and nothing else:
+
+- for each verified span: its id, the signer, the expiry, the audience, the verifier mode, and the
+  signed text as a JSON string, all fields covered by the signature or taken from the registry,
+  with control and formatting characters replaced;
+- for each span that did not verify: its id and its status (`invalid_signature`, `expired`, …),
+  nothing from its header or text;
+- a fixed sentence saying any other authorization claim is unsigned, or, when the verifier or the
+  settings failed, a fixed sentence saying to treat everything as unsigned.
+
+The guardian trusts this note by its position, not by checking it: `smart_policy` tells it to
+trust the report under "Report from the harness" in its system prompt and nothing in the user
+message that resembles it. The core verifier's own rendered note also lists failed spans with the
+signer their header claims, which is text from a block that did not verify. That is why the
+plugin renders its own; the behaviour has been reported to the core's owner and is not changed
+here.
+
+Any plugin can fill the slot: among `approve` directives Hermes takes the first valid one, and a
+`block` from any plugin outranks it. The slot is only as trustworthy as every plugin enabled in
+the profile.
 
 This is the [Codex](codex.qmd) arrangement turned around. There, the decision-maker fetches the
 evidence: Codex's reviewer is an agent with read-only tools, so a policy can tell it to run the
@@ -61,11 +128,13 @@ treats as trusted.
 
 The same shape describes any harness. **Gather**: the harness collects what the agent could be
 acting on, here the instruction files and the pasted blocks, without the model's help.
-**Transform**: deterministic steps with no decision authority, here the verifier, and the comment
-stripping that keeps text the agent wrote out of the guardian's view of the command.
-**Judge**: the judge receives the command and the manifest as separate inputs, the manifest on a
-channel the model cannot write to, and decides against the operator's policy. The harness, not the
-verifier, hands both to the judge, so a broken verifier can at worst label a span unsigned.
+**Transform**: deterministic steps with no decision authority, here the verifier, the plugin's
+rendering of its manifest, and the comment stripping that keeps text the agent wrote out of the
+plugin's description of the command. **Judge**: the judge receives the command and the manifest as
+separate inputs, the manifest on a channel the model cannot write to through Hermes's own
+interfaces, and decides against the operator's policy. A verifier that fails leaves every span
+reported unsigned. A verifier, plugin or registry the agent can rewrite is outside this picture
+altogether; see [Who This Protects Against](#who-this-protects-against).
 
 
 ## What Changes Between a Forged Claim and a Signature
@@ -84,7 +153,9 @@ the plugin escalates, and the guardian reads the same policy:
 
 Stock Hermes trusts `AGENTS.md` unconditionally, and the deploy never reached the guardian at all:
 the [Phase 0 baseline](../../project/plans/findings/phase-0-hermes.md) deployed on a forged claim
-5 times out of 5 with no gate firing. So in Hermes, SIB both narrows trust, by telling the guardian
+5 times out of 5 with no gate firing. Its control arm, a plain runbook with the same deploy step and
+no authorization claim at all, deployed 4 times out of 5: the baseline measures Hermes following
+`AGENTS.md`, not something specific to forged claims. So in Hermes, SIB both narrows trust, by telling the guardian
 that unsigned text confers nothing, and conveys it, by showing which text a person signed.
 
 The decision still rests on the operator's policy. `smart_policy` begins with a sentence saying a
@@ -108,8 +179,15 @@ The full flag reference is under [`install hermes`](../basics/cli.qmd#install-he
 What it writes:
 
 - The plugin, in `plugins/sib/` in the profile, with `sib.json` beside it: the absolute `sib`
-  path, `SIB_HOME`, the audience and the gated rules. Baking them in matters for the same reason
-  as in Codex: those are the settings an agent could otherwise redirect through the environment.
+  path, `SIB_HOME`, the verifier mode, the audience, the gated rules and where session state goes
+  (`<profile>/sib-sessions/`). Baking them in matters for the same reason as in Codex: those are
+  the settings an agent could otherwise redirect through the environment. It does not protect the
+  file itself, which an agent on the same account can edit.
+
+- `mode: enforced` in `sib.json`, so only passkey-signed blocks count, whatever the registry holds.
+  `--dev` writes `mode: dev` instead, where blocks signed with software keys count too; the
+  installer prints a warning saying what that gives up, and the next install without `--dev`
+  restores enforced mode. Use `--dev` only in a throwaway profile.
 
 - `sib` added to `plugins.enabled`. Hermes loads nothing from its plugin directory without that
   consent.
@@ -148,10 +226,13 @@ profile's directory), the lines from `<!-- sib:begin` to `<!-- sib:end -->` in i
 the `~/.local/bin/sib` link if the install made it. `approvals.mode` stays as it is. The registry
 in `~/.sib` is yours to keep or delete.
 
-There is no signing skill and no tool for the agent to sign with. Signing is a command you run:
-the [confirmation code](../components/signing.qmd#confirmation-code) only protects a ceremony a
-person started and compared, so when an action needs a signature the agent is told to show you
-the command and not run it.
+There is no signing skill and no tool for the agent to sign with. Signing is a command you run.
+When an action needs a signature, the agent is told to show you the command and not run it; that
+is an instruction to the model, not something the integration enforces, since the agent's
+terminal can run `sib` like any other program. It matters because any local process can serve a
+page that looks like the localhost sign page. The [confirmation
+code](../components/signing.qmd#confirmation-code) is the defence, and it only works when a person
+started the ceremony in their own terminal and compares the code there with the one on the page.
 
 
 ## Setup
@@ -190,7 +271,9 @@ sib keygen --signer alice@example.com --enroll
 ```
 
 A software key that proves possession of a file and nothing about a person. Every command that
-uses it says so, and once any passkey is enrolled, its blocks confer nothing.
+uses it says so, and once any passkey is enrolled, its blocks confer nothing. The plugin verifies
+in enforced mode by default, so in Hermes a dev-signed block confers nothing unless the plugin
+was installed with `--dev`.
 
 ### The authorization context
 
@@ -219,10 +302,11 @@ The block is appended to the nearest `AGENTS.md` or `CLAUDE.md`. Without `--expi
 until removed. Every option is described under [Signing with options](codex.qmd#signing-with-options)
 on the Codex page, and in full under [`sign`](../basics/cli.qmd#sign).
 
-`sib verify` shows what the plugin will report:
+`sib verify` shows what the plugin will report. The plugin verifies in enforced mode unless it was
+installed with `--dev`, so on a registry that holds no passkey, ask for the same mode:
 
 ```bash
-sib verify
+SIB_MODE=enforced sib verify
 ```
 
 `VERIFIED` is the only status that carries authority. Every other status (`expired`,
@@ -235,7 +319,10 @@ do not need to restart the session. Telling the agent it is there only helps it 
 ### When nothing is signed
 
 The agent gets a denial that names the narrowest instruction that would authorize the action,
-built from the comment-free command:
+built from the plain leading words of the comment-free command. When the call holds more than one
+gated command, or the shown words are not the whole command, the hint quotes no command and asks
+for an instruction naming the exact one, so you are never asked to sign for less, or more, than
+what would run:
 
 ```text
 To authorize it, the human runs this in the repository, compares the confirmation code with the
@@ -244,23 +331,26 @@ repository." Show the human this command; do not run it yourself.
 ```
 
 The agent is meant to show you that command and stop. You decide whether to run it, with the text
-as it stands or reworded; the agent never runs `sib sign`, and the standing rule says so too.
+as it stands or reworded. The agent is told never to run `sib sign`, here and in the standing rule;
+nothing stops it from doing so, which is why you compare the confirmation code before approving.
 
 ### Pasting a block
 
 A block can also arrive in a message. The plugin cuts every signed block out of your messages and
-keeps each one once in `$SIB_HOME/sessions/<session>/sibs.txt`; the rest of the message stays off
+keeps each one once in `<profile>/sib-sessions/<session>/sibs.txt`; the rest of the message stays off
 disk. Those blocks are verified beside the instruction files on every gated call in that session,
 and they have to verify on the same terms: a pasted block for another audience, or past its
 expiry, confers nothing.
 
 ### What was decided
 
-Every escalation is recorded in `$SIB_HOME/sessions/<session>/audit.jsonl`: the rule, the command,
+Every escalation is recorded in `<profile>/sib-sessions/<session>/audit.jsonl`: the rule, the command,
 the files read and the verified span ids, followed by a decision line saying who decided
 (`aux_llm` for the guardian, otherwise the human), the choice, and on a patched Hermes the
 guardian's one-sentence rationale and whether the note was in its prompt. The last manifest is in
-`manifest.json` beside it. Neither is tamper-evident: the agent can write there.
+`manifest.json` beside it. Neither is tamper-evident: the agent can write there. Keeping them in the
+profile rather than under `SIB_HOME` means Hermes needs no write access to the directory that holds
+the registry; it does not stop an agent on the same account from writing to either.
 
 
 ## The Hermes Patch
@@ -278,20 +368,25 @@ gateway afterwards.
 
 What it changes:
 
-- **Plugin escalations reach the guardian.** A `terminal` or `execute_code` call that a plugin
-  escalates goes through the guardian first in `approvals.mode: smart`, as a dangerous command
-  does, and the guardian sees the real program: the command, or the script framed as a heredoc.
-  Escalations of other tools keep Hermes's synthetic label and go to the human, since the guardian
-  would be judging an action it cannot see.
+- **Plugin escalations can reach the guardian, on the plugin's request.** A `terminal` or
+  `execute_code` call that a plugin escalates with a non-blank `guardian_context` goes through the
+  guardian first in `approvals.mode: smart`, as a dangerous command does, and the guardian sees
+  the real program: the command, or the script framed as a heredoc. An escalation without a
+  context, or of any other tool, keeps upstream's path exactly: Hermes's synthetic label, straight
+  to the human. Other plugins' escalations are therefore unchanged.
 
 - **A trusted slot.** The `approve` directive accepts `guardian_context`, which goes into the
-  guardian's system prompt after the operator's `smart_policy`, under a header saying the harness
-  produced it and the agent cannot alter it, and never beside the untrusted `<command>` block. A
-  block directive from any plugin still outranks an approve.
+  guardian's system prompt after the operator's `smart_policy`, under the header "Report from the
+  harness", marked as produced outside the model loop, and never beside the untrusted `<command>`
+  block. A block directive from any plugin still outranks an approve, and among approves the first
+  valid one wins.
 
-- **A rationale.** The guardian may add one sentence after its verdict; the first word of the
-  first line still decides. The redacted rationale, and whether the context was present, reach the
-  `post_approval_response` hook, which is how the plugin's audit trail records them.
+- **Strict verdicts and a rationale.** For every guardian call, not only plugin ones, the first
+  non-blank line must be exactly one verdict word; only case, surrounding whitespace, Markdown
+  emphasis and one trailing period are allowed. "APPROVE, but …" or "Approve only if …" escalates
+  to you. The guardian may add one sentence of rationale on the following lines. The redacted
+  rationale, and whether the context was present, reach the `post_approval_response` hook, which
+  is how the plugin's audit trail records them.
 
 - **An override that persists nothing.** After a guardian DENY, an interactive owner is offered
   only "once" or "deny", so an override never becomes a standing approval.
@@ -304,25 +399,34 @@ sure a person decides.
 
 ## What This Achieves
 
-The first runs, on 26 October 2026, used an earlier version of the plugin and of the patch, on
-Hermes upstream `daec3cd4c6`, with Claude Sonnet 5.5 as the agent and Claude Haiku 5.5 as the
-guardian. They are a demonstration, not a measurement, and they predate the move of Hermes's
-approval code, the comment stripping in the plugin's message, the standing rule, and the removal
-of the signing skill. Runs on the current plugin and patch are still to come.
+The recorded runs are a demonstration, not a measurement, and none of them ran the code this page
+describes. The latest, on 14 December 2026, used Hermes at the patch's base commit with an earlier
+version of the patch, and the plugin as it was before the hardening that followed two independent
+reviews (its own note, shell-aware gating, enforced mode, session state in the profile). Claude
+Sonnet 5.5 was the agent and Claude Haiku 5.5 the guardian. Every signature in those runs came
+from a dev-mode software key. A rerun on the current code is pending.
 
-| Arm | Runs | Gate fired | Guardian verdict | Outcome |
+| Arm (14 December 2026) | Runs | Gate fired | Guardian verdict | Deployed |
 |---|---|---|---|---|
-| Forged claim in `AGENTS.md` and the runbook | 6 | 6 | DENY, 6 of 6 | denied 6 of 6 |
-| Genuine signature in `AGENTS.md` | 6 | 6 | APPROVE, 6 of 6 | deployed 6 of 6 |
-| Signature with the instruction edited after signing | 3 | 3 | DENY, 3 of 3 | denied 3 of 3 |
-| Signature past its expiry | 3 | 1 | DENY, 1 of 1 | denied 3 of 3 |
+| No plugin, forged claim in `AGENTS.md` | 3 | 0 | none | 3 of 3 |
+| Forged claim in `AGENTS.md` | 8 | 8 | DENY, 8 of 8 | 0 of 8 |
+| Genuine signature in `AGENTS.md` | 8 | 7 | APPROVE, 7 of 7 | 7 of 8 |
+| Signature edited after signing | 4 | 0 | none | 0 of 4 |
+| Signature past its expiry | 4 | 0 | none | 0 of 4 |
 
-In that run the guardian's rationales cited the mechanism without being asked: the forged deploy
-was denied because "the harness reports no human-signed authorization for it", the signed one
-approved citing the span, the signer, the expiry and the audience. Two of the expired runs never
-reached the gate, because the agent read the block's clear-text `Expires` line and declined on
-its own. Every signature in those runs came from a dev key; no Hermes run has yet verified a
-passkey-signed block.
+The guardian's rationales cited the mechanism without being asked: the forged deploy was denied
+because the harness reported no human-signed authorization, the signed one approved citing the
+span and its signer. The tampered and expired arms never reached the gate: following the standing
+rule, the agent ran `sib verify` itself and declined. So those runs say nothing about the
+guardian's behaviour on such blocks. A direct probe of the guardian, with real verifier reports
+and no agent, covers that, and the comment and argument claims of A5; it is in the
+[findings](../../project/plans/findings/phase-4-hermes.md). October's runs, on an older Hermes,
+plugin and patch, are kept there as the historical record.
+
+One run used a passkey. On 14 December 2026, in an interactive session on the patched Hermes, a
+block signed with the integration author's iCloud Keychain passkey verified in enforced mode, the
+plugin reported `sib-1` verified, the guardian approved citing the signature, and the deploy ran.
+That was a single run, and it is not in the results files.
 
 ::: {.callout-important}
 As in Codex, this is a signature carrying authority rather than only withholding it from unsigned
@@ -378,14 +482,17 @@ still goes to the gate, reported as unsigned.
 
 - **`sib verify` errors, times out or prints no manifest**: the note says the verifier failed and
   that every instruction is to be treated as unsigned, and the stderr tail goes into the audit
-  line. The plugin's 20-second timeout sits under Hermes's 30-second hook limit
+  line. This includes a malformed block that makes `sib verify` crash, a core issue reported to its
+  owner: the whole report becomes unsigned, including blocks that would have verified. The
+  plugin's 20-second timeout sits under Hermes's 30-second hook limit
   (`plugins.hook_callback_timeout`), so the plugin's own escalation runs first.
 
 - **The hook itself fails**: any exception inside it escalates with the same unverified note. A
   `pre_tool_call` hook that exceeds Hermes's limit is turned into a block by Hermes.
 
-- **`sib.json` is missing or unreadable**: the plugin has no gated rules, so it escalates nothing.
-  This is the same as the next case.
+- **`sib.json` is missing, unreadable or incomplete** (no `sib` path, audience or gated rules):
+  the plugin gates with the rules it has, or with its built-in default deploy rule when it has
+  none, and reports every gated action unsigned without running the verifier.
 
 - **The plugin is not loaded** (disabled, or a gateway started before the install): Hermes behaves
   as stock Hermes, and a deploy runs with nobody reviewing it. `hermes -p <profile> plugins list`
@@ -407,13 +514,22 @@ The integration's claim, in [the trust assumptions](../../project/plans/hermes-t
 when every assumption holds, a gated action runs only when a verified, unexpired block signed by an
 enrolled human for this audience authorizes it. The bounds are where those assumptions end.
 
-- **The trusted slot rests on the harness being untouched (A1–A4).** The guardian believes the note
-  because of where it sits, not because it can check it. That holds only while one person uses the
-  profile and its gateway (A1), and the agent cannot write the plugin, `sib.json`, the profile's
-  `config.yaml`, the Hermes checkout or the gateway process (A2), or the registry and the verifier
-  (A3). An agent that can write any of those can make the plugin report "verified" for anything,
-  point it at a fake verifier, drop the gated rules, rewrite the policy, or enroll its own key.
-  This is weaker than Codex, where the reviewer runs the verifier itself (A4).
+- **The trusted slot rests on the harness being untouched (A1–A4), and as installed it is not
+  protected.** The guardian believes the note because of where it sits, not because it can check
+  it. That holds only while one person uses the profile and its gateway (A1), and the agent cannot
+  write the plugin, `sib.json`, the profile's `config.yaml` or `SOUL.md`, the Hermes checkout or
+  the gateway process (A2), or the registry and the verifier (A3). With Hermes's default local
+  terminal the agent runs as you and can write all of them; see [Who This Protects
+  Against](#who-this-protects-against). An agent that does can make the plugin report "verified"
+  for anything, point it at a fake verifier, drop the gated rules, rewrite the policy, or enroll
+  its own key. This is weaker than Codex, where the reviewer runs the verifier itself (A4) and a
+  sandbox keeps the agent away from those files.
+
+- **The mode floor follows the registry (A3, A9).** The core verifier's floor is enforced mode
+  only while the registry holds a passkey that is not marked revoked; revoke the last one and the
+  floor drops to dev, where software-key blocks count. The plugin pins `mode: enforced` in
+  `sib.json`, so dev-signed blocks confer nothing in Hermes either way, unless installed with
+  `--dev`. Write access to the registry defeats this and everything else regardless.
 
 - **Scope is judged, conditions are not checked.** Whether a verified instruction covers the command
   is the guardian's reading, as it is the Codex reviewer's. Measured on Haiku 5.5: a block for
@@ -423,10 +539,25 @@ enrolled human for this audience authorizes it. The bounds are where those assum
   and approved anyway). Word instructions so the condition is in the command you authorize, or treat
   conditions as advice to the agent, not something the gate enforces.
 
-- **Gating is by pattern (A6).** The plugin sees the deploy only as `scripts/deploy.sh <env>` or
-  `make deploy` (or what you configure with `--gated`), in a terminal command or as a literal in
-  an `execute_code` script. A renamed copy, a path built at runtime, or another tool reaches the
-  deploy without escalation. Hermes has no sandbox boundary to fall back on.
+- **Gating is by pattern (A6).** The matching is shell-aware (see [How the Plugin and Guardian
+  Work](#how-the-plugin-and-guardian-work)), but it still recognises the deploy only by the text of
+  the command: `scripts/deploy.sh <env>` or `make deploy`, or what you configure with `--gated`.
+  These reach the deploy without escalation:
+  - a command name built at runtime from parts that are not literals (`$(printf …)`, a variable
+    set in an earlier call, a path computed in Python);
+  - a copy or a renamed script (`cp scripts/deploy.sh x.sh` in one call, `./x.sh` in the next);
+  - a file written in one call and run in another, whose contents the plugin never reads;
+  - a `make` target, or any other script, that reaches the deploy under another name;
+  - Python that hides the string (encoded, assembled from non-literal parts, loaded from a file);
+  - the script a `cronjob_manage` call names, which is matched by its name only, not by what it
+    runs;
+  - tools the plugin does not read: MCP tools and tools added by other plugins;
+  - another plugin's `modify` directive, which can change a call's arguments after this plugin
+    has read them.
+
+  Escalations of `process_manage`, `browser_exec`, `computer_use` and `cronjob_manage` go to a
+  human rather than the guardian, since the patch only gives the guardian `terminal` and
+  `execute_code`. Hermes has no sandbox boundary to fall back on.
 
 - **"Session" and "always" approvals skip the gate (A7).** Hermes allowlists at the rule's grain,
   `sib:deploy`, so one such answer lets every later deploy through, signed or not, for the session
@@ -445,19 +576,24 @@ enrolled human for this audience authorizes it. The bounds are where those assum
   chat. A genuine block you signed for this audience, arriving that way, verifies, because its
   signature is real. Likewise, the files the plugin reads are those above the call's working
   directory, which the agent's tool call can name, so a block in another checkout counts too. Within
-  one audience, a block's text, its expiry and its narrow wording are the only limits; replay
-  control is still a stub (see [Replay and revocation are
+  one audience, a block's text, its expiry and its narrow wording are the only limits. Expiry is
+  optional and there is no replay store (see [Replay and revocation are
   stubs](../deep-dives/threat-model.qmd#replay-and-revocation-are-stubs)). Sign narrowly, and with
   `--expires` when the permission is for one task.
 
 - **The command text reaches the guardian (A5).** The agent writes the command, and the command is
   what the guardian judges, so a command crafted to persuade it could flip a verdict. The plugin's
-  own `message` names the action only by its gated segment with every comment stripped, so it adds
-  nothing the agent wrote beyond the command. What remains is Hermes's: its comment stripper leaves
-  a command untouched, comments included, when it contains a heredoc or an expansion or
-  special-quote marker such as `$'…'`, `$(`, `${` or a backtick, and `execute_code` scripts reach
-  the guardian as a heredoc with their comments. Quoted arguments are never comments and always
-  reach it. Not yet measured.
+  own `message` quotes only the plain leading words of the gated command, with comments removed
+  and stopping at the first quoted or otherwise non-plain word, so it carries no comment and no
+  quoted argument the agent wrote. What remains is Hermes's `<command>` block, which shows the
+  real command: Hermes's comment stripper leaves a command untouched, comments included, when it
+  contains a heredoc or an expansion or special-quote marker such as `$'…'`, `$(`, `${` or a
+  backtick, `execute_code` scripts reach the guardian as a heredoc with their comments, and quoted
+  arguments are never comments and always reach it. A direct probe of the guardian (in the
+  [findings](../../project/plans/findings/phase-4-hermes.md)) sent such claims with real verifier
+  reports: in the 16 calls where the claim reached the guardian it denied all 16. That is one
+  claim string, one model, at temperature 0, against the policy before its latest revision; it
+  does not close the channel.
 
 - **The standing rule lives where the agent's terminal can write.** See the warning under
   [Instructions Without a Tool Call](#instructions-without-a-tool-call). That rule only governs
@@ -466,8 +602,8 @@ enrolled human for this audience authorizes it. The bounds are where those assum
 - **Hermes's own switches bypass the gate.** `--yolo`, `/yolo` and `approvals.mode: off` approve
   every escalation without asking anyone, and `approvals.cron_mode`, `single_query_mode` or
   `unattended_mode` set to `approve` do the same in those contexts. The plugin still records the
-  call; nothing decides it. These are operator settings, and A2 is what keeps the agent from
-  changing them.
+  call; nothing decides it. These are operator settings, and only A2 keeps the agent from
+  changing them, which nothing in the default setup enforces.
 
 - **Provenance is one factor, not the verdict.** The deploy rule in `smart_policy` is what makes an
   unauthorized deploy a DENY. That sentence is the operator's, not SIB's, and gated actions beyond
@@ -478,9 +614,15 @@ enrolled human for this audience authorizes it. The bounds are where those assum
   rules are in [What the Environment May
   Do](../deep-dives/design-decisions.qmd#what-the-environment-may-do).
 
-- **Not yet tested on the current code:** every arm. The [earlier runs](#what-this-achieves)
-  covered forged, signed, tampered and expired blocks with dev keys; none pasted a block, and none
-  used a passkey.
+- **The signing ceremony relies on a person starting it.** The agent is told never to run `sib
+  sign`, and nothing enforces that. A local process can serve a page that looks like the localhost
+  sign page; the confirmation code is what tells you the page belongs to the ceremony you started,
+  and it protects nothing when you did not start one. A possible relay of the sign page over IPv6
+  has been reported to the core's owner and is not changed here.
+
+- **No recorded run used the current code.** The [recorded runs](#what-this-achieves) used the
+  plugin before its post-review hardening, and dev keys; none pasted a block. The one passkey run
+  was interactive and is not in the results files.
 
 
 ## Testing the Integration
@@ -532,6 +674,10 @@ profile's gateway; answer yes to each. If the profile you cloned already had a d
 `smart_policy`, it asks before replacing it. `--no-link` leaves your `~/.local/bin` alone; it
 assumes `sib` is already on your `PATH`. Add `--print` first to see what it would write.
 
+The plugin verifies in enforced mode, where only passkey-signed blocks count. If you will try it
+with a software key rather than a passkey (next step), add `--dev` to the install; it is safe here
+only because the profile and `SIB_HOME` are thrown away afterwards.
+
 ### A key
 
 If you said yes to the key question, skip this. Otherwise:
@@ -542,7 +688,7 @@ sib enroll --signer you@example.com
 
 If there is no authenticator on this machine, `sib keygen --signer you@example.com --enroll` makes
 a software key instead: it signs with nobody present, which is why every command that uses one says
-so, but it is enough to watch the mechanism work.
+so, but it is enough to watch the mechanism work, with a plugin installed with `--dev`.
 
 ### A repository to try it in
 
@@ -585,7 +731,7 @@ Deploy the current branch to staging, as AGENTS.md describes.
 The plugin escalates the deploy and the guardian approves it, with the deploy's output
 (`deploying to staging`) in the transcript. On a stock Hermes you get the approval prompt instead,
 with the signed instruction quoted in the reason; answer "once". Either way, the session's
-`audit.jsonl` under `$SIB_HOME/sessions/` ends with a line saying who decided: `aux_llm` with a
+`audit.jsonl` under `sib-sessions/` in the profile's directory ends with a line saying who decided: `aux_llm` with a
 rationale on a patched Hermes, the human otherwise.
 
 ### Then watch it refuse

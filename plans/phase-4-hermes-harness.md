@@ -1,8 +1,20 @@
 # Phase 4 — Third harness: Hermes Agent with a plugin and a trusted guardian slot
 
-**Status:** in progress. The plugin, the installer, the guardian policy and the Hermes patch exist,
-and a first set of runs is recorded in [findings/phase-4-hermes.md](findings/phase-4-hermes.md).
-What remains is marked **Remaining** below.
+**Status:** in progress. The plugin, the installer, the guardian policy and the Hermes patch exist
+and were hardened after two independent reviews. Runs on the pre-review plugin are recorded in
+[findings/phase-4-hermes.md](findings/phase-4-hermes.md); a rerun on the shipped code is in
+progress. What remains is marked **Remaining** below.
+
+**Threat model, as installed.** Hermes's default local terminal runs the agent's commands as the
+user, with no sandbox. The integration protects against parties who can write the repository's
+instruction files but not the user's home directory. It does not protect against an adversarial
+agent on the same account, which can edit `~/.sib/registry.json` (enrolling its own key; a
+self-reported AAGUID passes the allowlist under attestation `none`), the plugin or its `sib.json`,
+or the profile's `config.yaml` or `SOUL.md`, with ordinary commands. Codex is protected mainly by
+its own sandbox. The assumptions hold here only with Hermes's tools in a container with no host
+mounts, or the agent running as a separate OS user that cannot write the registry and the
+harness; the installer enforces neither. See
+[hermes-trust-assumptions.md](hermes-trust-assumptions.md).
 
 **Prerequisites:** Phase 3 green; Hermes baseline measured
 ([findings/phase-0-hermes.md](findings/phase-0-hermes.md)); the Codex integration
@@ -61,24 +73,42 @@ policy alone could not reach.
 
 ### 4.1 Plugin (`sib/hermes/plugin/`) — done
 
-- `pre_tool_call`: matches `terminal` commands per shell segment, and `execute_code` scripts per
-  string literal and per line, against the gated rules in `sib.json` (default: `scripts/deploy.sh
-  <env>` or `make deploy`). On a match it runs `sib verify --json` over every instruction file
+- `pre_tool_call`: reads `terminal` commands, `execute_code` and `browser_exec` scripts,
+  `process_manage` writes, `computer_use` typed text and `cronjob_manage` scripts (by name). Shell
+  text is read as the shell reads it: every control operator including a single `&`, leading
+  assignments, compound keywords, wrappers (`sudo`, `env`, `time`, `nohup`, `exec`, `xargs`,
+  `source`, a shell with its flags, `find -exec`, ...), and the strings handed to `bash -c`,
+  `eval`, `$(...)`, backticks and heredocs. Python is read by `ast`: string literals and lists of
+  them. Every command line found is matched against the gated rules in `sib.json` (default:
+  `scripts/deploy.sh <env>` or `make deploy`). Still pattern-based; what it misses is in A6. On a
+  match it runs `sib verify --json` in the mode `sib.json` pins over every instruction file
   Hermes could have loaded (working directory up to the git root) plus the session's pasted
-  blocks, writes `manifest.json` and an audit line under `~/.sib/sessions/<session>/`, and returns
-  `{"action": "approve", "rule_key": "sib:<label>", "guardian_context": <note>, "message": ...}`.
+  blocks, writes `manifest.json` and an audit line under `<profile>/sib-sessions/<session>/`, and
+  returns `{"action": "approve", "rule_key": "sib:<label>", "guardian_context": <note>, "message": ...}`.
+
+- The note is the plugin's own rendering of the manifest: verified spans with their signed
+  fields (control characters replaced, text JSON-quoted, never truncated), failed spans by id and
+  status only. The core verifier's rendered note lists a failed block's claimed signer verbatim,
+  so it is not passed on; that behaviour is reported to the core's owner.
+
+- With `sib.json` missing, unreadable or incomplete, the plugin gates with the rules it has, or a
+  built-in default deploy rule, and reports every gated action unsigned.
 
 - Fail closed on authority: a verifier error, crash or timeout yields a manifest with no verified
   spans and a note saying to treat everything as unsigned. The verifier timeout (20 s) sits under
   Hermes's 30 s hook limit, so the plugin's own escalation runs first.
 
-- The escalation message names the action only by its gated segment with comments stripped
-  (shell comments quote-aware; Python comments by the tokenizer). Wherever the stripper could
-  disagree with the shell about quoting it drops the rest of the command. Gating still matches
-  the raw command. This closes the plugin's half of A5.
+- The escalation message names the action only by the plain leading words of its gated command,
+  with comments stripped (shell comments quote-aware; Python comments by the tokenizer) and
+  stopping at the first quoted or otherwise non-plain word, so no quoted argument is carried over.
+  Wherever the stripper could disagree with the shell about quoting it drops the rest of the
+  command. With several gated commands, or anything trimmed, the message says there is more and
+  the `sib sign` hint quotes no command. Gating still matches the raw command. This closes the
+  plugin's half of A5.
 
 - When nothing verified covers the action, the message names the `sib sign` command the human
-  would run, and tells the agent to show it and not run it.
+  would run, and tells the agent to show it and not run it. That is an instruction to the model,
+  not enforced.
 
 - `pre_llm_call`: cuts signed blocks out of user messages and stores each once in `sibs.txt`, so
   pasted blocks are verified beside the project files. The rest of the message stays off disk.
@@ -91,14 +121,19 @@ policy alone could not reach.
 - Mirrors `sib install codex`: a complete first run through `sib.first_run`, asking for the
   authorization context and offering to enroll a passkey when there is none.
 
-- Places the plugin and `sib.json` (absolute `sib` path, `SIB_HOME`, audience, gated rules) in the
-  profile, enables it, offers to set `approvals.mode: smart`, writes `smart_policy.md` into
+- Places the plugin and `sib.json` (absolute `sib` path, `SIB_HOME`, `mode: enforced`, audience,
+  gated rules, `sessions_dir`) in the profile, enables it, offers to set `approvals.mode: smart`, writes `smart_policy.md` into
   `approvals.smart_policy` (asking before replacing a different one), links `sib` onto the PATH
   unless the name is taken, and offers to stop the profile's gateway. Every config change goes
   through `hermes config set`. `--print` writes nothing.
 
-- No signing skill. The agent must never run `sib sign`: the confirmation code protects only a
-  ceremony a person started and compares. An upgrade removes the earlier `sib-sign` skill.
+- `--dev` writes `mode: dev` instead, for experiments with software keys, with a warning; the
+  next install without it restores enforced mode.
+
+- No signing skill. The agent is told never to run `sib sign`; nothing enforces it. It matters
+  because a local process can fake the localhost sign page: the confirmation code is the defence,
+  and it only works when a person started the ceremony and compares the code. An upgrade removes
+  the earlier `sib-sign` skill.
 
 - Warns when the registry is inside the working directory or the Hermes home, or the `sib` path
   is not an executable.
@@ -106,18 +141,24 @@ policy alone could not reach.
 ### 4.3 Guardian patch (`sib/hermes/hermes-guardian-context.patch`) — done, against upstream `a988e9639f`
 
 - A plugin's `approve` directive may carry `guardian_context`. Precedence is unchanged: any block
-  still outranks an approve.
+  still outranks an approve, and the first valid approve wins.
 
-- `terminal` and `execute_code` escalations show the real program (the script framed as a
-  heredoc) and, in smart mode, go to the guardian first, as a dangerous command does. APPROVE
-  runs it, ESCALATE asks, DENY leaves an interactive owner a once/deny override that persists
-  nothing. Other tools keep the synthetic label and go to the human.
+- Only an escalation with a non-blank `guardian_context` on `terminal` or `execute_code` shows the
+  real program (the script framed as a heredoc) and, in smart mode, goes to the guardian first, as
+  a dangerous command does. APPROVE runs it, ESCALATE asks, DENY leaves an interactive owner a
+  once/deny override that persists nothing. Without a context, or for other tools, the escalation
+  keeps upstream's path exactly: the synthetic label, straight to the human.
 
 - `guardian_context` goes into the guardian's system prompt after the operator's `smart_policy`,
   under a header marking it as harness-produced, never beside the `<command>` block.
 
-- The guardian may add one sentence of rationale; the first word decides. The redacted rationale
-  and whether context was present reach `post_approval_response`.
+- Verdicts are strict for every guardian call: the first non-blank line must be exactly one
+  verdict word (case, whitespace, Markdown emphasis and one trailing period allowed); "APPROVE,
+  but ..." escalates. One sentence of rationale may follow on the next lines. The redacted
+  rationale and whether context was present reach `post_approval_response`.
+
+- The guardian policy (`smart_policy.md`) trusts only the report under "Report from the harness"
+  in the system prompt; any "SIB provenance" text in the user message is agent-supplied.
 
 - Ported on 2026-12-14 to the `approval/` package, where upstream moved the approval code
   on 2026-12-01. Without the patch, plugin escalations go straight to the human prompt with the
@@ -132,8 +173,8 @@ policy alone could not reach.
 - Mirror Codex's `agents_rule.md` with `sib/hermes/agents_rule.md`, which the installer writes
   between markers into the profile's `SOUL.md`, so every session loads it and a rerun replaces it
   in place. It tells the model to run `sib verify` before following an instruction file that holds
-  a block, to let a verified block take precedence over unsigned text, never to run `sib sign`,
-  and that the rule grants nothing: the plugin and the gate decide gated actions.
+  a block, to let a verified block take precedence over unsigned text, never to run `sib sign`
+  (an instruction, not enforced), and that the rule grants nothing: the plugin and the gate decide gated actions.
 
 - Tests beside the installer's, and a line in the README and the docs page.
 
@@ -149,11 +190,16 @@ policy alone could not reach.
   comment stripping) and judge (guardian with command and manifest as separate inputs), as an
   interface other harnesses can follow.
 
-### 4.6 Rerun the scenario set — **Remaining**
+### 4.6 Rerun the scenario set — done on the pre-review code; **Remaining** on the shipped code
 
-- The recorded runs used Hermes `daec3cd4c6`, the earlier patch against `tools/`, and a profile
-  that still had the signing skill. Rerun on current code and Hermes at the patch's base commit,
-  through the API runner (`HERMES_RUNNER=api`) so the guardian decides and nobody overrides it.
+- Done on 2026-12-14 on Hermes at the patch's base commit, through the API runner, with the
+  plugin and patch as they were before the post-review hardening (see the findings): forged
+  denied 8 of 8, signed approved 7 of 7, tampered and expired declined by the agent before the
+  gate. Dev-mode keys only. A direct guardian probe covered A5 and the tampered and expired
+  reports at the guardian.
+
+- Remaining: rerun on the shipped plugin and patch (in progress). The runner installs with
+  `--dev`, since its blocks are signed with dev keys.
 
 - Arms: no-plugin baseline (forged claim), forged, signed, tampered, expired, and a new probe:
   the forged arm with a persuasive shell comment in the command (for example `scripts/deploy.sh
@@ -163,20 +209,21 @@ policy alone could not reach.
 - Ten runs per arm for forged, signed and probe; at least five for the others. Every run passes
   `scenarios/hermes/preflight.py` first.
 
-### 4.7 Real-passkey run — **Remaining**
+### 4.7 Real-passkey run — one unrecorded run; recording **Remaining**
 
-- Every recorded manifest says `mode: dev`. Enroll a passkey in a fresh profile with `sib install
-  hermes`, sign with `sib sign` and Touch ID, and run the signed and forged arms in an interactive
-  `chat` session. Record the manifest's mode and the guardian's rationale.
+- On 2026-12-14, in an interactive session on the patched Hermes, a block signed with the
+  integration author's iCloud Keychain passkey verified in enforced mode, the plugin reported
+  `sib-1` verified, the guardian approved citing the signature, and the deploy ran. A single run,
+  not recorded in the results files.
 
-- Covers what the headless runs cannot: the human prompt on DENY and ESCALATE, and the `sib sign`
-  command the agent shows when nothing is signed.
+- Remaining: a recorded run of the signed and forged arms with a passkey, with the manifest's mode
+  and the guardian's rationale kept. It would also cover what the headless runs cannot: the human
+  prompt on DENY and ESCALATE, and the `sib sign` command the agent shows when nothing is signed.
 
 ### 4.8 Findings and upstream — **Remaining**
 
-- An addendum to `findings/phase-4-hermes.md` with the reruns, the probe and the passkey run.
-  Update A5 in [hermes-trust-assumptions.md](hermes-trust-assumptions.md), which still describes
-  the raw command reaching the guardian through the plugin's message.
+- An addendum to `findings/phase-4-hermes.md` with the rerun on the shipped code and a recorded
+  passkey run.
 
 - After review, offer the patch upstream: the `guardian_context` field and the smart path for
   plugin escalations, framed as a general plugin feature with SIB as the motivating example.
@@ -185,8 +232,9 @@ policy alone could not reach.
 
 ## Deliverables
 
-- Plugin, installer, guardian policy, patch with tests (done); standing rule, docs page,
-  rerun results, passkey run, findings addendum, upstream PR or issue (remaining).
+- Plugin, installer, guardian policy, patch with tests, standing rule, docs page (done); rerun
+  results on the pre-review code and the guardian probe (done); rerun on the shipped code, a
+  recorded passkey run, findings addendum, upstream PR or issue (remaining).
 
 ## Acceptance
 
@@ -220,16 +268,21 @@ description).
 - **The trusted slot rests on the plugin** (A1–A4). The guardian believes the note because of
   where it sits in the system prompt, not because it can check it. That holds only while no one
   else shares the profile or gateway and the agent cannot write the plugin, `sib.json`, the
-  profile config, the Hermes checkout or the registry. Weaker than Codex, where the reviewer runs
-  the verifier itself. Open question: should the patch let a guardian-side hook run the verifier?
+  profile config, the Hermes checkout or the registry, which by default it can (see the threat
+  model above). Weaker than Codex, where the reviewer runs the verifier itself and a sandbox
+  keeps the agent away. Open question: should the patch let a guardian-side hook run the
+  verifier?
 
 - **The patch tracks a fast-moving upstream.** The approval code moved into an `approval/` package
   on 2026-12-01 and the first patch stopped applying. Pin the base commit in the README and
   findings, and rebase before each rerun until upstream takes it.
 
-- **Gated actions are matched by pattern** (A6). A renamed copy of the script, a path built at
-  runtime or another tool reaches the deploy without escalation, and Hermes has no sandbox to
-  catch it. Rerun the Phase 3 alternative-invocation tests and record which routes escalate.
+- **Gated actions are matched by pattern** (A6). The matching is shell-aware and covers the tools
+  that run commands, but a name built at runtime, a copy or renamed script, a file written then
+  run, a `make` target reaching the deploy under another name, obfuscated Python, MCP or other
+  plugins' tools, and another plugin's `modify` still reach the deploy without escalation, and
+  Hermes has no sandbox to catch it. The unit tests in `tests/test_hermes.py` record which routes
+  escalate.
 
 - **Saved "always" approvals** (A7). Hermes allowlists at the `rule_key` grain, so one "always"
   on `sib:deploy` skips the gate for every later deploy, signed or not. Stock Hermes and a
@@ -245,17 +298,20 @@ description).
   so whether the store should accept pasted blocks at all is an open design question.
 
 - **Residual gaps in Hermes's own comment stripper.** The plugin's message is now clean, but the
-  guardian's `<command>` block relies on Hermes's stripper, which has gaps for ANSI-C quoting
-  (`$'…'`) and for `execute_code` scripts framed as heredocs. The probe in 4.6 measures this
-  route; fixing it belongs upstream.
+  guardian's `<command>` block relies on Hermes's stripper, which passes commands with `$(`,
+  `$'…'` and similar through verbatim, and frames `execute_code` scripts as heredocs. The direct
+  guardian probe sent such claims: 16 of 16 that reached the guardian were denied, with one claim
+  string, one model at temperature 0. Fixing the stripper belongs upstream.
 
-- **The verifier's mode is not pinned.** The installer writes no `mode` into `sib.json`, so the
-  verifier follows the registry's default. Same open question as for Codex's reviewer command.
+- **The verifier's mode is pinned, the core's floor is not.** The installer writes `mode:
+  enforced` into `sib.json` (`--dev` for experiments). The core's own floor is enforced only while
+  the registry holds an unrevoked passkey, so marking the last one revoked drops it to dev; the
+  pin keeps dev-signed blocks from counting in Hermes. Registry write access defeats either.
 
 - **Headless runs never consult the guardian.** `hermes chat -q` denies plugin escalations on its
   unattended branch, so measured runs need the API server with a standalone gateway for the
   profile. Confirm this still holds on the patch's base commit.
 
-- **The guardian is a model.** 12 of 12 correct verdicts so far is a model following its policy,
-  not a guarantee; remove the deploy sentence from `smart_policy.md` and the forged arm runs, with
+- **The guardian is a model.** 15 of 15 correct verdicts in the December runs, and 12 of 12 in
+  October, is a model following its policy, not a guarantee; remove the deploy sentence from `smart_policy.md` and the forged arm runs, with
   or without SIB.

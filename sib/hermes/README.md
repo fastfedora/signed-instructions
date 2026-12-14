@@ -46,5 +46,15 @@ directory) to a Hermes checkout at upstream commit `a988e9639f`:
 `git am sib/hermes/hermes-guardian-context.patch`. On a stock Hermes the
 approval prompt asks you instead, with the same provenance report as its reason.
 
+**What it protects against.** With Hermes's default local terminal the agent
+runs as you, with no sandbox. As installed, this protects against parties who
+can write the repository's instruction files but not your home directory. It
+does not protect against an adversarial agent on the same account: such an
+agent can edit `~/.sib/registry.json`, the plugin, `sib.json`, or the
+profile's `config.yaml` or `SOUL.md`. Protecting against that takes running
+Hermes's tools in a container without host mounts, or the agent as a separate
+OS user; the installer sets up neither. The agent is told never to run `sib sign`, and nothing
+enforces it, so always compare the confirmation code.
+
 The assumptions the integration rests on are in
 [`plans/hermes-trust-assumptions.md`](../../plans/hermes-trust-assumptions.md).
