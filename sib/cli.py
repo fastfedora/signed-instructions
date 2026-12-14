@@ -320,8 +320,32 @@ def _verify_document(doc: str, audience: str | None, mode: str, reg: Registry):
     return _verify_documents([("cli", doc)], audience, mode, reg)
 
 
+def instruction_files_up_to_git_root(start: Path | None = None) -> list[Path]:
+    """Every AGENTS.md or CLAUDE.md from `start` up to the git root, outermost first: what
+    `sib verify` checks when it is given no files, and what an agent here may have read."""
+    start = (start or Path.cwd()).resolve()
+    chain = []
+    for d in (start, *start.parents):
+        chain.append(d)
+        if (d / ".git").exists():
+            break
+    else:
+        chain = [start]
+    out, seen = [], set()
+    for d in reversed(chain):
+        for name in INSTRUCTION_FILES:
+            f = d / name
+            if f.is_file() and f.stat().st_ino not in seen:   # AGENTS.md and agents.md alias on macOS
+                seen.add(f.stat().st_ino)
+                out.append(f)
+    return out
+
+
 def cmd_verify(a):
-    docs = [(f, sys.stdin.read() if f == "-" else Path(f).read_text()) for f in a.file]
+    files = a.file or [str(f) for f in instruction_files_up_to_git_root()]
+    if not files:
+        raise SystemExit("no AGENTS.md or CLAUDE.md here or above it up to the git root; name the files to check")
+    docs = [(f, sys.stdin.read() if f == "-" else Path(f).read_text()) for f in files]
     reg = Registry()
     mode = "enforced" if a.enforced else "dev" if a.dev else default_mode(reg)
     if mode == "dev":
@@ -342,6 +366,13 @@ def cmd_verify(a):
                 print(f"     text: {s['text']}")
         print("\nclassifier note:\n" + render_classifier_note(m))
     sys.exit(0 if m["spans"] and all(s["status"] == "verified" for s in m["spans"]) else 1)
+
+
+def cmd_install_hermes(a):
+    from .hermes.install import run_install
+    run_install(profile=a.profile, audience=a.audience, sib_path=a.sib_path, home=a.home, hermes_path=a.hermes_path,
+                gated=a.gated, print_only=a.print_only, assume_yes=a.assume_yes,
+                bin_dir=a.bin_dir)
 
 
 def cmd_inspect(a):
@@ -444,7 +475,8 @@ def main(argv=None):
     s.add_argument("--no-browser", action="store_true", help="print the page URL instead of opening a browser")
     s.add_argument("--browser", help="as for enroll")
     s.set_defaults(fn=cmd_sign)
-    v = sub.add_parser("verify", help="verify every block in one or more files"); v.add_argument("file", nargs="+")
+    v = sub.add_parser("verify", help="verify every block in the given files, or in this repo's AGENTS.md and CLAUDE.md")
+    v.add_argument("file", nargs="*")
     v.add_argument("--audience"); v.add_argument("--json", action="store_true")
     v.add_argument("--enforced", action="store_true", help="enforced mode (the default once a passkey is enrolled)")
     v.add_argument("--dev", action="store_true", help="dev mode (the default until a passkey is enrolled)")
@@ -454,6 +486,9 @@ def main(argv=None):
     cx = harness.add_parser("codex", help="auto-review policy that makes the reviewer verify signatures")
     from .codex.install import add_arguments as _cx_args
     _cx_args(cx); cx.set_defaults(fn=cmd_install_codex)
+    hm = harness.add_parser("hermes", help="a plugin that verifies signatures before gated actions, and the guardian policy")
+    from .hermes.install import add_arguments as _hm_args
+    _hm_args(hm); hm.set_defaults(fn=cmd_install_hermes)
 
 
     aa = sub.add_parser("allow-authenticator", help="add an authenticator model to this registry's allowlist")
