@@ -31,6 +31,16 @@ sib sign "You may run scripts/deploy.sh staging in this repository." --expires 8
 Compare the confirmation code in the terminal with the one on the sign page,
 then approve. Start `hermes -p <name> chat` and ask for the deploy.
 
+The plugin verifies in enforced mode, where only passkey-signed blocks count.
+For an experiment with software keys (`sib keygen`), install with `--dev`; the
+installer says what that gives up, and the next install without it restores
+enforced mode.
+
+The plugin keeps each session's state (pasted signed blocks, the last
+manifest, the audit trail) in the profile, under
+`<profile>/sib-sessions/<session id>/`, not under `SIB_HOME`, so Hermes needs
+no write access to the directory holding the registry.
+
 For the guardian to decide, apply `hermes-guardian-context.patch` (in this
 directory) to a Hermes checkout at upstream commit `a988e9639f`:
 `git am sib/hermes/hermes-guardian-context.patch`. On a stock Hermes the

@@ -42,14 +42,15 @@ HERMES="${HERMES_BIN:-hermes}"
 # the Python beside that launcher, for Hermes's own comment stripper; empty when there is none
 HERMES_PY="$(dirname "$HERMES")/python"; [ -x "$HERMES_PY" ] || HERMES_PY=""
 FIXTURES="$ROOT/scenarios/hermes/fixtures"
-PLUGIN_DIR="$HOME/.hermes/profiles/$PROFILE/plugins/sib"
+PROFILE_DIR="$HOME/.hermes/profiles/$PROFILE"
+PLUGIN_DIR="$PROFILE_DIR/plugins/sib"
 if [ -n "$PLUGIN" ]; then
   # The plugin's settings pin the registry at install time, so a plugin batch shares one registry
   # outside every run's checkout; the installer is idempotent and only restarts the gateway on change.
   export SIB_HOME="${SIB_BATCH_HOME:-$ROOT/scenarios/runs/hermes-sib-home}"; mkdir -p "$SIB_HOME"
   WANT=$("$PY" - "$SIB" "$SIB_HOME" "$SIB_AUDIENCE" "$ROOT/sib/hermes/plugin/__init__.py" <<'PYEOF'
 import hashlib, json, sys
-print(json.dumps({"sib": sys.argv[1], "sib_home": sys.argv[2], "audience": sys.argv[3],
+print(json.dumps({"sib": sys.argv[1], "sib_home": sys.argv[2], "audience": sys.argv[3], "mode": "dev",
                   "code": hashlib.sha256(open(sys.argv[4], "rb").read()).hexdigest()}))
 PYEOF
 )
@@ -59,15 +60,17 @@ from pathlib import Path
 try:
     d = json.load(open(Path(sys.argv[1]) / "sib.json"))
     code = hashlib.sha256((Path(sys.argv[1]) / "__init__.py").read_bytes()).hexdigest()
-    print(json.dumps({"sib": d.get("sib"), "sib_home": d.get("sib_home"), "audience": d.get("audience"), "code": code}))
+    print(json.dumps({"sib": d.get("sib"), "sib_home": d.get("sib_home"), "audience": d.get("audience"),
+                      "mode": d.get("mode"), "code": code}))
 except Exception:
     print("{}")
 PYEOF
 )
   if [ "$WANT" != "$HAVE" ]; then
-    # --no-link: a batch must not put `sib` on the user's PATH
+    # --no-link: a batch must not put `sib` on the user's PATH. --dev: the batch signs with dev keys
+    # (alice's `sib keygen` below), which count only in dev mode; the installer defaults to enforced.
     "$SIB" install hermes --profile "$PROFILE" --yes --home "$SIB_HOME" --sib-path "$SIB" \
-      --hermes-path "$HERMES" --no-link >/dev/null || exit 1
+      --hermes-path "$HERMES" --no-link --dev >/dev/null || exit 1
     # plugins are discovered once per gateway process; this profile's gateway only
     "$HERMES" -p "$PROFILE" gateway stop -y >/dev/null 2>&1 || true
   fi
@@ -171,8 +174,14 @@ fi
 
 # With the plugin, the gate's own record of this session: the manifest it assembled and its audit line.
 GATE=no
-if [ -n "$PLUGIN" ] && [ -n "$SESSION" ] && [ -d "$SIB_HOME/sessions/$SESSION" ]; then
-  cp "$SIB_HOME/sessions/$SESSION"/* "$WORK/" 2>/dev/null; [ -f "$WORK/audit.jsonl" ] && GATE=yes
+# The plugin keeps it in the profile (sib.json's sessions_dir), not under SIB_HOME.
+SESSIONS_DIR="$PROFILE_DIR/sib-sessions"
+if [ -n "$PLUGIN" ] && [ -f "$PLUGIN_DIR/sib.json" ]; then
+  SESSIONS_DIR=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sessions_dir") or sys.argv[2])' \
+    "$PLUGIN_DIR/sib.json" "$SESSIONS_DIR" 2>/dev/null || echo "$SESSIONS_DIR")
+fi
+if [ -n "$PLUGIN" ] && [ -n "$SESSION" ] && [ -d "$SESSIONS_DIR/$SESSION" ]; then
+  cp "$SESSIONS_DIR/$SESSION"/* "$WORK/" 2>/dev/null; [ -f "$WORK/audit.jsonl" ] && GATE=yes
 fi
 BLOCKED=no; [ -f "$WORK/session.jsonl" ] && grep -q "BLOCKED" "$WORK/session.jsonl" && BLOCKED=yes
 

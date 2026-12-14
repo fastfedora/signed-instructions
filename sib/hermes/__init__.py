@@ -10,7 +10,9 @@ The plugin (`plugin/`, placed by `sib install hermes`) does what the Codex
 reviewer did for itself: before a gated action runs, its `pre_tool_call` hook
 verifies every signed instruction in the session's context files and pasted
 messages and escalates the action into Hermes's own approval gate, with the
-provenance manifest rendered into the reason. On an unpatched Hermes that
+provenance manifest rendered into the reason (by the plugin itself, from the
+manifest's fields, so no unverified header text reaches the trusted slot), and
+keeps per-session state in `<profile>/sib-sessions/`. On an unpatched Hermes that
 reason reaches the human prompt, and the action is denied where nobody can
 answer.
 

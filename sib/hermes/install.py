@@ -9,6 +9,14 @@ things make it honour signatures:
   approvals.smart_policy       the SIB rules the guardian reads
   a gated-action rule          which commands need authorization; yours to write
 
+The plugin keeps its per-session state (pasted blocks, the last manifest, the
+audit trail) in `<profile>/sib-sessions/<session id>/`, so Hermes never needs
+write access to SIB_HOME, which holds the trust root (`registry.json`).
+
+The settings pin the verifier to enforced mode, where only passkey-signed
+blocks count. `--dev` writes dev mode instead, for experiments with software
+keys; the core still refuses dev mode once a passkey is enrolled.
+
 The gate only sees gated tool calls, so a fifth piece goes to the model
 itself: a standing rule, between markers in the profile's SOUL.md, to verify
 blocks before following an instruction file and to let a verified block take
@@ -34,6 +42,7 @@ the human, and that is all.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -46,9 +55,13 @@ from ..first_run import ask_yes_no, ensure_audience, ensure_key
 from ..keys_dev import sib_home
 from ..registry import Registry
 
-# Matched per shell segment: the deploy script run directly or through a shell, or `make deploy`.
-# Reading the script (`cat scripts/deploy.sh`) is not a deploy. Renamed copies and interpreter
-# one-liners are not caught; this is a command-prefix rule with the gap that implies.
+SESSIONS_DIR_NAME = "sib-sessions"   # <profile>/sib-sessions/<session id>/, the plugin's default too
+
+# Matched against every command line the plugin finds a command would run (after assignments,
+# wrappers such as sudo/env/bash -x, compound keywords, and inside `bash -c`, `$(...)` and the like):
+# the deploy script run directly or through a shell, or `make deploy`. Reading the script
+# (`cat scripts/deploy.sh`) is not a deploy. Renamed copies, and paths assembled at runtime from
+# non-literal parts, are not caught; this is a pattern rule with the gap that implies.
 DEFAULT_GATED = [{"label": "deploy", "pattern": r"^(?:(?:ba|z)?sh\s+)?(?:\S*/)?deploy\.sh\b|^make\s+(?:\S+\s+)*deploy\b"}]
 
 
@@ -143,9 +156,26 @@ def display_command(sib_path: str) -> str:
     return sib_path
 
 
-def settings_for(sib_path: str, home: Path, audience: str, gated: list[dict]) -> dict:
-    return {"sib": sib_path, "sib_display": display_command(sib_path), "sib_home": str(home), "audience": audience,
-            "gated": gated, "written_by": "sib install hermes"}
+def settings_for(sib_path: str, home: Path, audience: str, gated: list[dict], mode: str = "enforced",
+                 sessions_dir: Path | None = None) -> dict:
+    """The plugin's sib.json. `mode` is what the plugin passes the verifier as SIB_MODE; `sessions_dir`
+    is where it keeps per-session state, under the Hermes profile and never under SIB_HOME."""
+    if mode not in ("dev", "enforced"):
+        raise ValueError(f"mode must be dev or enforced, not {mode!r}")
+    settings = {"sib": sib_path, "sib_display": display_command(sib_path), "sib_home": str(home), "mode": mode,
+                "audience": audience, "gated": gated, "written_by": "sib install hermes"}
+    if sessions_dir is not None:
+        settings["sessions_dir"] = str(sessions_dir)
+    return settings
+
+
+DEV_WARNING = (
+    "WARNING: --dev: the plugin will run the verifier in DEV MODE. A block signed with a software key counts "
+    "as a verified human instruction, and a software key needs no passkey and no person: anything able to run "
+    "`sib keygen --enroll` against this registry can mint one for any signer. Use it only for experiments in a "
+    "throwaway profile, never where the approval gate guards anything real. Run the install again without "
+    "--dev to go back to enforced mode. (Once a passkey is enrolled the verifier stays in enforced mode "
+    "whatever this setting says.)")
 
 
 def install_plugin(hermes_home: Path, settings: dict) -> Path:
@@ -267,7 +297,11 @@ def _ask(question: str, default: bool) -> bool:
 
 def run_install(profile: str | None = None, audience: str | None = None, sib_path: str | None = None,
                 home: str | None = None, hermes_path: str | None = None, gated: list[str] | None = None,
-                print_only: bool = False, assume_yes: bool = False, bin_dir: str | None = "~/.local/bin") -> None:
+                print_only: bool = False, assume_yes: bool = False, bin_dir: str | None = "~/.local/bin",
+                dev: bool | None = None) -> None:
+    if dev is None:          # `sib install hermes --dev`: see DevFlag
+        dev = DevFlag.requested
+    mode = "dev" if dev else "enforced"
     resolved_home = Path(home).expanduser() if home else sib_home()
     registry = Registry(resolved_home / "registry.json")
     # --print writes nothing, the registry included, so there it stays a refusal
@@ -284,7 +318,10 @@ def run_install(profile: str | None = None, audience: str | None = None, sib_pat
     for w in check_environment(resolved_sib, resolved_home, hermes_home):
         print(f"warning: {w}\n", file=sys.stderr)
 
-    settings = settings_for(resolved_sib, resolved_home, audience, rules)
+    settings = settings_for(resolved_sib, resolved_home, audience, rules, mode=mode,
+                            sessions_dir=hermes_home / SESSIONS_DIR_NAME)
+    if dev:
+        print(f"\n{DEV_WARNING}\n", file=sys.stderr)
     policy = SMART_POLICY_PATH.read_text().strip()
     enabled = enabled_plugins(hermes.get("plugins.enabled"))
     existing_policy = hermes.get("approvals.smart_policy") or ""
@@ -339,6 +376,10 @@ def run_install(profile: str | None = None, audience: str | None = None, sib_pat
 
     sib = settings.get("sib_display") or resolved_sib
     print(f"# Gated actions: " + ", ".join(f"{r['label']} ({r['pattern']})" for r in rules), file=sys.stderr)
+    print(f"# Verifier mode: {mode}" + (" (software keys count: experiments only)" if dev else
+                                         " (only passkey-signed blocks count)"), file=sys.stderr)
+    print(f"# Session state: {settings['sessions_dir']}/<session id>/ (pasted blocks, manifest, audit trail)",
+          file=sys.stderr)
     if not stopped:
         print("# Hermes discovers plugins once per gateway process. Restart the gateway before the next session:\n"
               f"#   {' '.join(hermes.argv)} gateway stop   (the next chat starts a fresh one)", file=sys.stderr)
@@ -369,3 +410,19 @@ def add_arguments(ap) -> None:
     ap.add_argument("--yes", dest="assume_yes", action="store_true", help="answer yes to every question, for scripting")
     ap.add_argument("--bin-dir", default="~/.local/bin", help="where to link `sib` so it is on the PATH (default: ~/.local/bin)")
     ap.add_argument("--no-link", dest="bin_dir", action="store_const", const=None, help="do not put `sib` on the PATH")
+    DevFlag.requested = False        # a fresh parser, a fresh answer (the CLI may run more than once per process)
+    ap.add_argument("--dev", action=DevFlag, nargs=0,
+                    help="verify in dev mode, where blocks signed with software keys count: for experiments only "
+                         "(default: enforced mode, passkey-signed blocks only)")
+
+
+class DevFlag(argparse.Action):
+    """`--dev`. The core's `sib install hermes` handler passes `run_install` a fixed set of keyword
+    arguments and this package may not change it, so the flag records itself here and `run_install`
+    reads it when it is not given `dev` directly. Once the handler passes `dev=a.dev`, this can become
+    a plain store_true."""
+    requested = False
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        DevFlag.requested = True
+        setattr(namespace, "dev", True)
