@@ -351,9 +351,9 @@ def run_install(profile: str | None = None, audience: str | None = None, sib_pat
     if PLUGIN_NAME not in enabled:
         hermes.set("plugins.enabled", json.dumps(enabled + [PLUGIN_NAME]))
         print(f"enabled plugin {PLUGIN_NAME}")
-    mode = hermes.get("approvals.mode")
-    if mode != "smart":
-        if assume_yes or _ask(f"approvals.mode is {mode!r}. Set it to smart, so the guardian reviews gated "
+    approvals_mode = hermes.get("approvals.mode")
+    if approvals_mode != "smart":
+        if assume_yes or _ask(f"approvals.mode is {approvals_mode!r}. Set it to smart, so the guardian reviews gated "
                               f"actions once it can see the manifest?", default=True):
             hermes.set("approvals.mode", "smart")
             print("set approvals.mode smart")
