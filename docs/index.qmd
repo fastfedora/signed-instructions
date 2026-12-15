@@ -99,6 +99,9 @@ To integrate the verifier into an agent harness, check out:
 - [Codex](guide/integration/codex.qmd): The reviewer policy, the installer, and the one place a
   signature carries authority rather than only withholding it.
 
+- [Hermes Agent](guide/integration/hermes.qmd): The plugin, the installer, the guardian patch and
+  the trusted slot that carries the verifier's report to Hermes's approval guardian.
+
 - [Permission Classifier](guide/integration/classifier.qmd): The reference classifier, its
   backends and how to replace it.
 

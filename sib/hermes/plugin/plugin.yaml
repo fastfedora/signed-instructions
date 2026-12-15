@@ -1,0 +1,8 @@
+name: sib
+version: "0.1.0"
+description: "Signed Instruction Blocks: before a gated action runs, verify every signed instruction in the session's context files and pasted messages, and escalate the action to Hermes's approval gate with a provenance manifest as the reason. Grants nothing: it reports who signed what, and the approval policy decides."
+author: "Signed Instruction Blocks project (Apache-2.0)"
+provides_hooks:
+  - pre_tool_call
+  - pre_llm_call
+  - post_approval_response

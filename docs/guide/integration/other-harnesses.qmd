@@ -4,7 +4,8 @@ title: Other Harnesses
 
 The library does not depend on Claude Code. Any harness that executes tool calls can run the
 verifier, build the manifest and hand it to its own permission classifier. This page covers the
-three steps, the functions involved, and the state of the Codex and Agent SDK integrations.
+three steps, the functions involved, and the state of the Codex, Hermes Agent and Agent SDK
+integrations.
 
 
 ## Three Steps
@@ -29,7 +30,8 @@ A harness whose classifier has no such channel is one where SIB can report but n
 decision. The verifier still runs and the manifest still records who signed what, which is worth
 having for the audit trail, but nothing binds the classifier to it. [Codex](codex.qmd) gets past
 that without a patch, by letting the decision-maker fetch the evidence instead of being handed it;
-the untested in-process Agent SDK path below might be a second way.
+[Hermes Agent](hermes.qmd) gets past it with a small patch that adds the channel; the untested
+in-process Agent SDK path below might be a third way.
 
 
 ## What the Library Exposes
@@ -110,6 +112,17 @@ hooks, no change to Codex, and the only workaround is pinning the reviewer promp
 
 Earlier phases planned to patch the reviewer's context assembly so a manifest arrived as a
 structured field. That turned out to be unnecessary.
+
+
+## Hermes Agent
+
+Hermes Agent is integrated and documented on its own page: [Hermes Agent](hermes.qmd). It is the
+case Codex did not need: its approval guardian is a model with no tools, so it cannot run the
+verifier, and a deploy script never reaches it unless something escalates it. A plugin does the
+first two steps above in a `pre_tool_call` hook and escalates the call into Hermes's own approval
+gate. A small Hermes patch does the third: it routes plugin escalations through the guardian and
+gives the plugin's report a trusted slot in the guardian's system prompt, beside the operator's
+policy. Without the patch, the report reaches a human prompt instead.
 
 
 ## Claude Agent SDK
